@@ -39,6 +39,8 @@ export class HelpModal extends BaseModal {
       ArrowDown: "↓",
       ArrowLeft: "←",
       ArrowRight: "→",
+      BracketLeft: "[",
+      BracketRight: "]",
       Period: ">",
       Comma: "<",
     };
@@ -259,6 +261,17 @@ export class HelpModal extends BaseModal {
                     </td>
                     <td class="py-3 border-b border-white/5 text-white/70">
                       ${translateText("help_modal.bomb_direction")}
+                    </td>
+                  </tr>
+                  <tr class="hover:bg-white/5 transition-colors">
+                    <td class="py-3 pl-4 border-b border-white/5">
+                      <div class="flex flex-wrap gap-2">
+                        ${this.renderKey(keybinds.previousMissileSilo)}
+                        ${this.renderKey(keybinds.nextMissileSilo)}
+                      </div>
+                    </td>
+                    <td class="py-3 border-b border-white/5 text-white/70">
+                      ${translateText("help_modal.action_cycle_missile_silo")}
                     </td>
                   </tr>
                   <tr class="hover:bg-white/5 transition-colors">

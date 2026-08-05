@@ -44,6 +44,7 @@ export class MirvExecution implements Execution {
   constructor(
     private player: Player,
     private dst: TileRef,
+    private sourceSiloId?: number,
   ) {}
 
   init(mg: Game, ticks: number): void {
@@ -54,28 +55,34 @@ export class MirvExecution implements Execution {
     this.pathFinder = UniversalPathFinding.Parabola(mg, {
       increment: this.speed,
     });
-
-    // Betrayal on launch
-    if (this.targetPlayer.isPlayer()) {
-      const alliance = this.player.allianceWith(this.targetPlayer);
-      if (alliance !== null) {
-        this.player.breakAlliance(alliance);
-      }
-      if (this.targetPlayer !== this.player) {
-        this.targetPlayer.updateRelation(this.player, -100);
-        this.player.updateRelation(this.targetPlayer, -100);
-      }
-    }
   }
 
   tick(ticks: number): void {
     if (this.nuke === null) {
-      const spawn = this.player.canBuild(UnitType.MIRV, this.dst);
+      const spawn = this.player.canBuild(
+        UnitType.MIRV,
+        this.dst,
+        null,
+        this.sourceSiloId,
+      );
       if (spawn === false) {
         console.warn(`cannot build MIRV`);
         this.active = false;
         return;
       }
+
+      // Betrayal happens only after launch validation succeeds.
+      if (this.targetPlayer.isPlayer()) {
+        const alliance = this.player.allianceWith(this.targetPlayer);
+        if (alliance !== null) {
+          this.player.breakAlliance(alliance);
+        }
+        if (this.targetPlayer !== this.player) {
+          this.targetPlayer.updateRelation(this.player, -100);
+          this.player.updateRelation(this.targetPlayer, -100);
+        }
+      }
+
       this.spawnTile = spawn;
       this.nuke = this.player.buildUnit(UnitType.MIRV, spawn, {
         targetTile: this.dst,

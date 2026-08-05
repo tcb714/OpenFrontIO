@@ -510,6 +510,26 @@ export class UserSettingModal extends BaseModal {
         @change=${this.handleKeybindChange}
       ></setting-keybind>
 
+      <setting-keybind
+        action="previousMissileSilo"
+        label=${translateText("user_setting.previous_missile_silo")}
+        description=${translateText("user_setting.previous_missile_silo_desc")}
+        defaultKey=${this.defaultKeybinds.previousMissileSilo}
+        .value=${this.getKeyValue("previousMissileSilo")}
+        .display=${this.getKeyChar("previousMissileSilo")}
+        @change=${this.handleKeybindChange}
+      ></setting-keybind>
+
+      <setting-keybind
+        action="nextMissileSilo"
+        label=${translateText("user_setting.next_missile_silo")}
+        description=${translateText("user_setting.next_missile_silo_desc")}
+        defaultKey=${this.defaultKeybinds.nextMissileSilo}
+        .value=${this.getKeyValue("nextMissileSilo")}
+        .display=${this.getKeyChar("nextMissileSilo")}
+        @change=${this.handleKeybindChange}
+      ></setting-keybind>
+
       <h2
         class="text-blue-200 text-xl font-bold mt-8 mb-3 border-b border-white/10 pb-2"
       >

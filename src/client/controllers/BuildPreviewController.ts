@@ -22,10 +22,13 @@ import { UserSettings } from "../../core/game/UserSettings";
 import { Controller } from "../Controller";
 import {
   ConfirmGhostStructureEvent,
+  CycleMissileSiloEvent,
+  isPlayerMissileType,
   MouseMoveEvent,
   MouseUpEvent,
+  ToggleStructureEvent,
 } from "../InputHandler";
-import { MapRenderer, buildNukeTrajectory } from "../render/gl";
+import { buildNukeTrajectory, MapRenderer } from "../render/gl";
 import type { SAMInfo } from "../render/gl/utils/NukeTrajectory";
 import type { GhostPreviewData } from "../render/types";
 import { TransformHandler } from "../TransformHandler";
@@ -34,11 +37,63 @@ import {
   SendUpgradeStructureIntentEvent,
 } from "../Transport";
 import { UIState } from "../UIState";
+import { showToast, translateText } from "../Utils";
 import { GameView } from "../view";
+import type { UnitView } from "../view/UnitView";
 
 /** True for nuke types (AtomBomb, HydrogenBomb): ghost is preserved after placement so user can place multiple or keep selection (Enter/key confirm). */
 export function shouldPreserveGhostAfterBuild(unitType: UnitType): boolean {
   return unitType === UnitType.AtomBomb || unitType === UnitType.HydrogenBomb;
+}
+
+export function isReadyMissileSilo(
+  silo: Pick<UnitView, "isActive" | "isInCooldown" | "isUnderConstruction">,
+): boolean {
+  return silo.isActive() && !silo.isInCooldown() && !silo.isUnderConstruction();
+}
+
+export function chooseMissileSilo<T extends Pick<UnitView, "id">>(
+  silos: readonly T[],
+  sourceSiloId: number | null,
+  distance: (silo: T) => number,
+): T | undefined {
+  if (sourceSiloId !== null) {
+    return silos.find((silo) => silo.id() === sourceSiloId);
+  }
+
+  let nearest: T | undefined;
+  let nearestDistance = Infinity;
+  for (const silo of silos) {
+    const siloDistance = distance(silo);
+    if (siloDistance < nearestDistance) {
+      nearest = silo;
+      nearestDistance = siloDistance;
+    }
+  }
+  return nearest;
+}
+
+export function selectCycledMissileSilo<T extends Pick<UnitView, "id">>(
+  silos: readonly T[],
+  sourceSiloId: number | null,
+  direction: -1 | 1,
+  distance: (silo: T) => number,
+): { silo: T; position: number; total: number } | undefined {
+  if (silos.length === 0) return undefined;
+  const ordered = [...silos].sort(
+    (a, b) => distance(a) - distance(b) || a.id() - b.id(),
+  );
+  const current =
+    sourceSiloId === null
+      ? 0
+      : ordered.findIndex((silo) => silo.id() === sourceSiloId);
+  const position =
+    current === -1
+      ? direction === 1
+        ? 0
+        : ordered.length - 1
+      : (current + direction + ordered.length) % ordered.length;
+  return { silo: ordered[position], position, total: ordered.length };
 }
 
 // tSamIntercept value used to flag an untargetable (impassable) destination:
@@ -75,6 +130,7 @@ export class BuildPreviewController implements Controller {
   private readonly mousePos = { x: 0, y: 0 };
   private lastGhostQueryAt: number = 0;
   private pendingConfirm: MouseUpEvent | null = null;
+  private sourceSiloId: number | null = null;
 
   // Buildable validation runs on the snapped tile under the cursor, but the
   // rendered icon follows the cursor at sub-tile precision so motion is
@@ -105,6 +161,9 @@ export class BuildPreviewController implements Controller {
   init() {
     this.eventBus.on(MouseMoveEvent, (e) => this.moveGhost(e));
     this.eventBus.on(MouseUpEvent, (e) => this.requestConfirmStructure(e));
+    this.eventBus.on(CycleMissileSiloEvent, (e) =>
+      this.cycleMissileSilo(e.direction),
+    );
     this.eventBus.on(ConfirmGhostStructureEvent, () =>
       this.requestConfirmStructure(
         new MouseUpEvent(this.mousePos.x, this.mousePos.y),
@@ -315,7 +374,8 @@ export class BuildPreviewController implements Controller {
 
   /**
    * For AtomBomb / HydrogenBomb ghosts, push the Bezier trajectory preview
-   * (closest player-owned silo → target, accounting for non-allied SAMs).
+   * (selected ready silo, or closest ready silo → target, accounting for
+   * non-allied SAMs).
    * Cleared whenever the ghost isn't a nuke, has no target, or the player
    * has no silos. Unlike the ghost icon, the trajectory also renders when
    * hovering impassable terrain (cursorLoop adds the blocked X there).
@@ -338,14 +398,13 @@ export class BuildPreviewController implements Controller {
 
     // Mirror PlayerImpl.nukeSpawn (the source NukeExecution actually fires
     // from): only silos that are active, not reloading, and not under
-    // construction are eligible, and the nearest (Manhattan distance) is
-    // chosen. Keeping these in sync prevents the preview arc from
-    // originating from a silo the game wouldn't use.
+    // construction are eligible. An explicitly selected silo takes priority;
+    // otherwise the nearest (Manhattan distance) is chosen. Keeping these in
+    // sync prevents the preview arc from originating from a silo the game
+    // wouldn't use.
     const silos = myPlayer
       .units(UnitType.MissileSilo)
-      .filter(
-        (u) => u.isActive() && !u.isInCooldown() && !u.isUnderConstruction(),
-      );
+      .filter(isReadyMissileSilo);
     if (silos.length === 0) {
       this.clearNukeTrajectory();
       return;
@@ -353,15 +412,17 @@ export class BuildPreviewController implements Controller {
 
     const dstX = this.game.x(tileRef);
     const dstY = this.game.y(tileRef);
-    silos.sort(
-      (a, b) =>
-        Math.abs(this.game.x(a.tile()) - dstX) +
-        Math.abs(this.game.y(a.tile()) - dstY) -
-        (Math.abs(this.game.x(b.tile()) - dstX) +
-          Math.abs(this.game.y(b.tile()) - dstY)),
+    const bestSilo = chooseMissileSilo(
+      silos,
+      this.sourceSiloId,
+      (silo) =>
+        Math.abs(this.game.x(silo.tile()) - dstX) +
+        Math.abs(this.game.y(silo.tile()) - dstY),
     );
-
-    const bestSilo = silos[0];
+    if (bestSilo === undefined) {
+      this.clearNukeTrajectory();
+      return;
+    }
     const directionUp = this.uiState.rocketDirectionUp;
     const srcX = this.game.x(bestSilo.tile());
     const srcY = this.game.y(bestSilo.tile());
@@ -532,11 +593,23 @@ export class BuildPreviewController implements Controller {
         unitType === UnitType.AtomBomb || unitType === UnitType.HydrogenBomb
           ? this.uiState.rocketDirectionUp
           : undefined;
+      const sourceSiloId = isPlayerMissileType(unitType)
+        ? (this.sourceSiloId ?? undefined)
+        : undefined;
+      if (sourceSiloId !== undefined && !this.isSelectedSiloReady()) {
+        showToast(
+          translateText("nuke_targeting.silo_unavailable"),
+          "red",
+          1500,
+        );
+        return;
+      }
       this.eventBus.emit(
         new BuildUnitIntentEvent(
           unitType,
           this.game.ref(tile.x, tile.y),
           rocketDirectionUp,
+          sourceSiloId,
         ),
       );
       if (!shouldPreserveGhostAfterBuild(unitType)) {
@@ -565,19 +638,75 @@ export class BuildPreviewController implements Controller {
         ghostRailPaths: [],
       },
     };
+    if (isPlayerMissileType(type)) {
+      this.eventBus.emit(new ToggleStructureEvent([UnitType.MissileSilo]));
+    }
   }
 
   private clearGhostStructure() {
+    const wasPlayerMissile = isPlayerMissileType(
+      this.ghostUnit?.buildableUnit.type ?? null,
+    );
     this.pendingConfirm = null;
     this.ghostUnit = null;
+    this.sourceSiloId = null;
     this.lastGhostData = null;
     this.view.updateGhostPreview(null);
     this.clearNukeTrajectory();
+    if (wasPlayerMissile) {
+      this.eventBus.emit(new ToggleStructureEvent(null));
+    }
   }
 
   private removeGhostStructure() {
     this.clearGhostStructure();
     this.uiState.ghostStructure = null;
+  }
+
+  private cycleMissileSilo(direction: -1 | 1): void {
+    const type =
+      this.ghostUnit?.buildableUnit.type ?? this.uiState.ghostStructure;
+    if (!isPlayerMissileType(type)) return;
+    const player = this.game.myPlayer();
+    if (player === null) return;
+    const target = this.transformHandler.screenToWorldCoordinatesFloat(
+      this.mousePos.x,
+      this.mousePos.y,
+    );
+    const selection = selectCycledMissileSilo(
+      player.units(UnitType.MissileSilo).filter(isReadyMissileSilo),
+      this.sourceSiloId,
+      direction,
+      (silo) =>
+        Math.abs(this.game.x(silo.tile()) - target.x) +
+        Math.abs(this.game.y(silo.tile()) - target.y),
+    );
+    if (selection === undefined) {
+      showToast(translateText("nuke_targeting.no_silos_ready"), "red", 1500);
+      return;
+    }
+
+    this.sourceSiloId = selection.silo.id();
+    this.lastGhostQueryAt = 0;
+    showToast(
+      translateText("nuke_targeting.silo_selected", {
+        current: selection.position + 1,
+        total: selection.total,
+      }),
+      "green",
+      1500,
+    );
+  }
+
+  private isSelectedSiloReady(): boolean {
+    return (
+      this.game
+        .myPlayer()
+        ?.units(UnitType.MissileSilo)
+        .some(
+          (silo) => silo.id() === this.sourceSiloId && isReadyMissileSilo(silo),
+        ) === true
+    );
   }
 
   private resolveGhostRangeLevel(

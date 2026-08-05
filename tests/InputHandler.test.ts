@@ -2,6 +2,7 @@ import {
   AutoUpgradeEvent,
   ConfirmGhostStructureEvent,
   ContextMenuEvent,
+  CycleMissileSiloEvent,
   InputHandler,
   UnitSelectionEvent,
   WarshipSelectionBoxCancelEvent,
@@ -530,6 +531,53 @@ describe("InputHandler AutoUpgrade", () => {
       // default remains when parsing fails
       expect((inputHandler as any).keybinds.moveUp).toBe("KeyW");
       spy.mockRestore();
+    });
+  });
+
+  describe("Missile silo cycling keybinds", () => {
+    test("brackets cycle silos only while aiming a missile", () => {
+      const listener = vi.fn();
+      eventBus.on(CycleMissileSiloEvent, listener);
+      inputHandler.initialize();
+
+      inputHandler["uiState"].ghostStructure = UnitType.AtomBomb;
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { code: "BracketLeft", key: "[" }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { code: "BracketRight", key: "]" }),
+      );
+
+      expect(listener).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ direction: -1 }),
+      );
+      expect(listener).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ direction: 1 }),
+      );
+
+      inputHandler["uiState"].ghostStructure = UnitType.City;
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { code: "BracketRight", key: "]" }),
+      );
+      expect(listener).toHaveBeenCalledTimes(2);
+    });
+
+    test("uses a customized next-silo keybind", () => {
+      testSettings.setKeybinds({ nextMissileSilo: "KeyX" });
+      const listener = vi.fn();
+      eventBus.on(CycleMissileSiloEvent, listener);
+      inputHandler["uiState"].ghostStructure = UnitType.MIRV;
+      inputHandler.initialize();
+
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { code: "KeyX", key: "x" }),
+      );
+
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({ direction: 1 }),
+      );
     });
   });
 

@@ -1,8 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
+  chooseMissileSilo,
+  isReadyMissileSilo,
   samThreatensNukePreview,
+  selectCycledMissileSilo,
   shouldPreserveGhostAfterBuild,
 } from "../../../src/client/controllers/BuildPreviewController";
+import { isPlayerMissileType } from "../../../src/client/InputHandler";
 import { UnitType } from "../../../src/core/game/Game";
 
 describe("BuildPreviewController ghost preservation (locked nuke / Enter confirm)", () => {
@@ -31,6 +35,78 @@ describe("BuildPreviewController ghost preservation (locked nuke / Enter confirm
       expect(shouldPreserveGhostAfterBuild(UnitType.Warship)).toBe(false);
       expect(shouldPreserveGhostAfterBuild(UnitType.MIRV)).toBe(false);
     });
+  });
+});
+
+describe("missile silo source selection", () => {
+  test("recognizes every player-aimed missile type", () => {
+    expect(isPlayerMissileType(UnitType.AtomBomb)).toBe(true);
+    expect(isPlayerMissileType(UnitType.HydrogenBomb)).toBe(true);
+    expect(isPlayerMissileType(UnitType.MIRV)).toBe(true);
+    expect(isPlayerMissileType(UnitType.MIRVWarhead)).toBe(false);
+    expect(isPlayerMissileType(UnitType.MissileSilo)).toBe(false);
+  });
+
+  test("only active, completed silos with capacity are selectable", () => {
+    const silo = (
+      active: boolean,
+      cooldown: boolean,
+      underConstruction: boolean,
+    ) => ({
+      isActive: () => active,
+      isInCooldown: () => cooldown,
+      isUnderConstruction: () => underConstruction,
+    });
+
+    expect(isReadyMissileSilo(silo(true, false, false))).toBe(true);
+    expect(isReadyMissileSilo(silo(false, false, false))).toBe(false);
+    expect(isReadyMissileSilo(silo(true, true, false))).toBe(false);
+    expect(isReadyMissileSilo(silo(true, false, true))).toBe(false);
+  });
+
+  test("explicit selection overrides the nearest-silo default", () => {
+    const silos = [
+      { id: () => 11, distance: 2 },
+      { id: () => 22, distance: 20 },
+    ];
+
+    expect(chooseMissileSilo(silos, null, (s) => s.distance)?.id()).toBe(11);
+    expect(chooseMissileSilo(silos, 22, (s) => s.distance)?.id()).toBe(22);
+    expect(chooseMissileSilo(silos, 99, (s) => s.distance)).toBeUndefined();
+  });
+
+  test("cycles relative to the nearest silo and wraps in both directions", () => {
+    const silos = [
+      { id: () => 33, distance: 20 },
+      { id: () => 11, distance: 2 },
+      { id: () => 22, distance: 10 },
+    ];
+    const distance = (silo: (typeof silos)[number]) => silo.distance;
+
+    expect(selectCycledMissileSilo(silos, null, 1, distance)?.silo.id()).toBe(
+      22,
+    );
+    expect(selectCycledMissileSilo(silos, null, -1, distance)?.silo.id()).toBe(
+      33,
+    );
+    expect(selectCycledMissileSilo(silos, 33, 1, distance)?.silo.id()).toBe(11);
+    expect(selectCycledMissileSilo(silos, 11, -1, distance)?.silo.id()).toBe(
+      33,
+    );
+  });
+
+  test("recovers predictably when the selected silo is no longer ready", () => {
+    const silos = [
+      { id: () => 11, distance: 2 },
+      { id: () => 22, distance: 10 },
+    ];
+    const distance = (silo: (typeof silos)[number]) => silo.distance;
+
+    expect(selectCycledMissileSilo(silos, 99, 1, distance)?.silo.id()).toBe(11);
+    expect(selectCycledMissileSilo(silos, 99, -1, distance)?.silo.id()).toBe(
+      22,
+    );
+    expect(selectCycledMissileSilo([], null, 1, () => 0)).toBeUndefined();
   });
 });
 

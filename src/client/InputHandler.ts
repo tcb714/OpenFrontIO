@@ -103,6 +103,18 @@ export class SwapRocketDirectionEvent implements GameEvent {
   constructor(public readonly rocketDirectionUp: boolean) {}
 }
 
+export class CycleMissileSiloEvent implements GameEvent {
+  constructor(public readonly direction: -1 | 1) {}
+}
+
+export function isPlayerMissileType(unitType: UnitType | null): boolean {
+  return (
+    unitType === UnitType.AtomBomb ||
+    unitType === UnitType.HydrogenBomb ||
+    unitType === UnitType.MIRV
+  );
+}
+
 /** Emitted while the user is drawing a shift+drag selection rectangle */
 export class WarshipSelectionBoxUpdateEvent implements GameEvent {
   constructor(
@@ -323,6 +335,16 @@ export class InputHandler {
       const nextDirection = !this.uiState.rocketDirectionUp;
       this.eventBus.emit(new SwapRocketDirectionEvent(nextDirection));
     });
+    this.addKeybindAndEvent(
+      this.keybinds.previousMissileSilo,
+      () => this.eventBus.emit(new CycleMissileSiloEvent(-1)),
+      () => isPlayerMissileType(this.uiState.ghostStructure),
+    );
+    this.addKeybindAndEvent(
+      this.keybinds.nextMissileSilo,
+      () => this.eventBus.emit(new CycleMissileSiloEvent(1)),
+      () => isPlayerMissileType(this.uiState.ghostStructure),
+    );
     this.addKeybindAndEvent("Shift+KeyD", () => {
       this.eventBus.emit(new TogglePerformanceOverlayEvent());
     });
